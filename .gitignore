@@ -1,14 +1,64 @@
-# Configurações do VS Code e Language Servers
-.vscode/
-.luarc.json
+# Segredos, PII, certificados, dumps e bancos locais
+.env
+.env.*
+!.env.example
+!.env.template
+*.pem
+*.key
+*.pfx
+*.p12
+*.crt
+*.sql
+*.dump
+*.bak
+*.sqlite
+*.sqlite3
+*.db
 
-# Arquivos de Sistema Operacional
+# Documentação local, agentes e logs
+.agent/
+.agents/
+docs/
+logs/
+*.log
+*.log.*
+HISTORICO_SESSAO.md
+
+# Artefatos e pastas de testes
+.pytest_cache/
+.phpunit.result.cache
+coverage/
+htmlcov/
+TestResults/
+test-results/
+*.junit.xml
+tests/
+test/
+testes/
+tmp_tests/
+teste_*.php
+*_teste.php
+test_*.py
+*_test.py
+
+# Dependências, build e release local
+vendor/
+node_modules/
+.venv/
+__pycache__/
+build/
+dist/
+bin/
+obj/
+target/
+.vs/
+*.user
+.release/
+
+# Sistema Operacional, IDE e ferramentas locais
 .DS_Store
 Thumbs.db
-
-# Pastas de release geradas localmente (opcional)
-.release/
-HISTORICO_SESSAO.md
+.idea/
+.vscode/*
+.luarc.json
 sync.ffs_db
-logs/
-.agents/

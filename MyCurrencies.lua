@@ -1,5 +1,7 @@
-﻿local addonName, ns = ...
-local L = MyCurrenciesL
+local addonName, ns = ...
+local L = ns.L
+local ADDON_VERSION = C_AddOns.GetAddOnMetadata(addonName, "Version") or "dev"
+ns.ADDON_VERSION = ADDON_VERSION
 
 -- --- DADOS PADRÃO ---
 local defaults = {
@@ -27,7 +29,7 @@ local GetMapHierarchyString
 
 local function CreateDebugFrame()
     if debugFrame then return end
-    debugFrame = CreateFrame("Frame", nil, UIParent)
+    debugFrame = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
     debugFrame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 10, -200)
     debugFrame:SetSize(300, 50)
     debugFrame:Hide()
@@ -39,12 +41,17 @@ local function CreateDebugFrame()
     debugFrame:SetScript("OnDragStart", debugFrame.StartMoving)
     debugFrame:SetScript("OnDragStop", debugFrame.StopMovingOrSizing)
 
-    debugFrame.bg = debugFrame:CreateTexture(nil, "BACKGROUND")
-    debugFrame.bg:SetAllPoints(true)
-    debugFrame.bg:SetColorTexture(0, 0, 0, 0.7)
+    debugFrame:SetBackdrop({
+        bgFile = "Interface\\Buttons\\WHITE8x8",
+        edgeFile = "Interface\\Buttons\\WHITE8x8",
+        edgeSize = 1,
+    })
+    debugFrame:SetBackdropColor(0.07, 0.08, 0.10, 0.92)
+    debugFrame:SetBackdropBorderColor(0.24, 0.27, 0.33, 0.90)
 
     debugFrame.text = debugFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    debugFrame.text:SetAllPoints(true)
+    debugFrame.text:SetPoint("TOPLEFT", 8, -8)
+    debugFrame.text:SetPoint("BOTTOMRIGHT", -8, 8)
     debugFrame.text:SetJustifyH("LEFT")
     debugFrame.text:SetText("")
 
@@ -68,24 +75,9 @@ local function CreateDebugFrame()
     end)
 end
 
-local EXPANSION_LOC_KEYS = {
-    ["Midnight"] = "MIDNIGHT",
-    ["The War Within"] = "THE_WAR_WITHIN",
-    ["Dragonflight"] = "DRAGONFLIGHT",
-    ["Shadowlands"] = "SHADOWLANDS",
-    ["Battle for Azeroth"] = "BATTLE_FOR_AZEROTH",
-    ["Legion"] = "LEGION",
-    ["Warlords of Draenor"] = "WARLORDS_OF_DRAENOR",
-    ["Mists of Pandaria"] = "MISTS_OF_PANDARIA",
-    ["Cataclysm"] = "CATACLYSM",
-    ["Wrath of the Lich King"] = "WRATH_OF_LICH_KING",
-    ["Burning Crusade"] = "BURNING_CRUSADE",
-    ["Classic"] = "CLASSIC",
-}
-
 local function GetLocalizedExpansion(expName)
     if not expName then return nil end
-    local locKey = EXPANSION_LOC_KEYS[expName]
+    local locKey = ns.expansionToKey and ns.expansionToKey[expName]
     if locKey then
         local text = L:S(locKey)
         if text and text ~= locKey then
@@ -188,8 +180,11 @@ local function UpdateDebugDisplay()
     debugFrame:Show()
     
     -- Ajusta altura do frame debug
-    debugFrame:SetHeight(debugFrame.text:GetStringHeight() + 6)
+    debugFrame:SetHeight(debugFrame.text:GetStringHeight() + 16)
 end
+
+ns.GetLocalizedExpansion = GetLocalizedExpansion
+ns.GetMapHierarchyString = GetMapHierarchyString
 
 local EXPANSION_LEVEL_NAMES = {
     [0] = "Classic",
@@ -205,6 +200,7 @@ local EXPANSION_LEVEL_NAMES = {
     [10] = "The War Within",
     [11] = "Midnight",
 }
+ns.EXPANSION_LEVEL_NAMES = EXPANSION_LEVEL_NAMES
 
 local function GetLatestGameExpansion()
     local level = (GetServerExpansionLevel and GetServerExpansionLevel())
@@ -476,14 +472,16 @@ local function LoadGameCurrencies()
                 id = mData.id,
                 name = mData.name,
                 key = key,
-                threshold = mData.threshold
+                threshold = mData.threshold,
+                isManual = true,
+                orderIndex = #finalData + 1
             })
         end
     end
 
     -- Expande iterativamente todos os cabeçalhos para garanitir varredura completa da árvore de moedas
     local collapsedHeaderNames = {}
-    local maxPasses = 10
+    local maxPasses = 50
     local pass = 0
     local changed = true
     while changed and pass < maxPasses do
@@ -645,17 +643,9 @@ end
 f:SetScript("OnDragStart", f.StartMoving)
 f:SetScript("OnDragStop", OnDragStopHandler)
 
-local optionsPanel
-local CreateOptionsPanel
-
 local function OpenSettingsSafely()
     if InCombatLockdown() then return end
-    if not optionsPanel and CreateOptionsPanel then CreateOptionsPanel() end
-    if Settings and Settings.OpenToCategory and optionsPanel and optionsPanel.category then
-        Settings.OpenToCategory(optionsPanel.category:GetID())
-    elseif InterfaceOptionsFrame_OpenToCategory then
-        InterfaceOptionsFrame_OpenToCategory("My Currencies")
-    end
+    if ns.ToggleConfigWindow then ns.ToggleConfigWindow() end
 end
 
 f:SetScript("OnMouseUp", function(self, button)
@@ -671,7 +661,6 @@ f:SetScript("OnEnter", function() f.bg:SetColorTexture(0,0,0,0.3) end)
 f:SetScript("OnLeave", function() f.bg:SetColorTexture(0,0,0,0) end)
 
 local frames = {}
-local optionCheckboxes = {}
 local pendingItemQueries = {}
 
 local function ResolveTrackedItemName(itemID)
@@ -684,8 +673,8 @@ local function ResolveTrackedItemName(itemID)
     for i, data in ipairs(trackedData) do
         if data.type == "item" and data.id == itemID then
             data.name = name
-            if optionCheckboxes[i] and optionCheckboxes[i].text then
-                optionCheckboxes[i].text:SetText(name)
+            if ns.OnTrackedItemNameResolved then
+                ns.OnTrackedItemNameResolved(i, name)
             end
             if data.custom and MyCurrenciesDB and MyCurrenciesDB.customItems then
                 for _, cItem in ipairs(MyCurrenciesDB.customItems) do
@@ -704,7 +693,7 @@ local function UpdateLocalizedNames()
         local name
         if data.type == "currency" then
             -- Apenas moedas manuais ou personalizadas necessitam de consulta avulsa; moedas do jogo já vêm localizadas
-            if data.custom or not data.orderIndex then
+            if data.custom or data.isManual then
                 local info = C_CurrencyInfo.GetBasicCurrencyInfo(data.id)
                 if info and info.name then name = info.name end
             end
@@ -719,8 +708,8 @@ local function UpdateLocalizedNames()
         end
         if name then
             data.name = name
-            if optionCheckboxes[i] and optionCheckboxes[i].text then
-                optionCheckboxes[i].text:SetText(name)
+            if ns.OnTrackedItemNameResolved then
+                ns.OnTrackedItemNameResolved(i, name)
             end
             if data.custom and MyCurrenciesDB and MyCurrenciesDB.customItems then
                 for _, cItem in ipairs(MyCurrenciesDB.customItems) do
@@ -838,18 +827,16 @@ UpdateDisplay = function()
         if isEnabled == nil then isEnabled = db.visibility[data.id] end
         if isEnabled == nil then isEnabled = true end 
         
-        -- Filtro 1: Somente moedas da expansão atual do jogo (Midnight / The War Within)
-        if (db.showOnlyCurrentExpansion or db.autoFilterRegion) and data.expansion then
-            if data.expansion ~= latestGameExp then
-                isEnabled = false
-            end
-        end
-
-        -- Filtro 2: Somente moedas da expansão do mapa onde o personagem se encontra
+        -- Filtro 1 (prioritário): Somente moedas da expansão do mapa onde o personagem se encontra
         -- Se data.expansion existir, deve ser compatível com o mapa atual (Classic inclui Cataclysm)
         -- Moedas neutras/globais (Dungeon and Raid, Miscellaneous, etc. com data.expansion == nil) permanecem visíveis em qualquer mapa se marcadas
         if db.showOnlyMapExpansion and data.expansion then
             if not currentMapExp or not MapExpansionMatches(currentMapExp, data.expansion) then
+                isEnabled = false
+            end
+        -- Filtro 2: Somente moedas da expansão atual do jogo (Midnight / The War Within)
+        elseif (db.showOnlyCurrentExpansion or db.autoFilterRegion) and data.expansion then
+            if data.expansion ~= latestGameExp then
                 isEnabled = false
             end
         end
@@ -943,131 +930,6 @@ local function RequestUpdateDisplay()
     end)
 end
 
-local scrollChild
-local catCheckboxes = {}
-local removeButtons = {}
-
-local function UpdateOptionsList(filterText)
-    if not scrollChild then return end
-    filterText = filterText and string.lower(filterText) or ""
-    
-    for _, cb in ipairs(optionCheckboxes) do cb:Hide() end
-    for _, cb in ipairs(catCheckboxes) do cb:Hide() end
-    for _, btn in pairs(removeButtons) do btn:Hide() end
-    
-    local yOffset = -520
-    local lastCategory = ""
-    local catIndex = 1
-    
-    local visibleIndices = {}
-    for i, data in ipairs(trackedData) do
-        local match = filterText == "" or string.find(string.lower(data.name or ""), filterText, 1, true) or string.find(string.lower(data.cat or ""), filterText, 1, true)
-        if match then visibleIndices[i] = true end
-    end
-
-    for i, data in ipairs(trackedData) do
-        if visibleIndices[i] then
-            if data.cat ~= lastCategory then
-                yOffset = yOffset - 10
-                local catHeaderCB = catCheckboxes[catIndex]
-                if not catHeaderCB then
-                    catHeaderCB = CreateFrame("CheckButton", nil, scrollChild, "UICheckButtonTemplate")
-                    catCheckboxes[catIndex] = catHeaderCB
-                end
-                catHeaderCB:ClearAllPoints()
-                catHeaderCB:SetPoint("TOPLEFT", 16, yOffset)
-                catHeaderCB.text:SetText("|cFFFFD100" .. data.cat .. "|r")
-
-                local allCatChecked = true
-                for _, v in ipairs(trackedData) do
-                    if v.cat == data.cat then
-                        local kKey = v.key or ((v.type or 'item') .. ":" .. v.id)
-                        local isVis = MyCurrenciesDB.visibility[kKey]
-                        if isVis == nil then isVis = MyCurrenciesDB.visibility[v.id] end
-                        if isVis == nil then isVis = true end
-                        if not isVis then
-                            allCatChecked = false
-                            break
-                        end
-                    end
-                end
-                catHeaderCB:SetChecked(allCatChecked)
-                catHeaderCB:Show()
-                
-                local targetCat = data.cat
-                catHeaderCB:SetScript("OnClick", function(self)
-                    local state = self:GetChecked()
-                    for k, v in ipairs(trackedData) do
-                        if v.cat == targetCat then
-                            local kKey = v.key or ((v.type or 'item') .. ":" .. v.id)
-                            MyCurrenciesDB.visibility[kKey] = state
-                            MyCurrenciesDB.visibility[v.id] = state
-                            if optionCheckboxes[k] then optionCheckboxes[k]:SetChecked(state) end
-                        end
-                    end
-                    RequestUpdateDisplay()
-                end)
-                yOffset = yOffset - 25
-                lastCategory = data.cat
-                catIndex = catIndex + 1
-            end
-        
-            local cb = optionCheckboxes[i]
-            if not cb then
-                cb = CreateFrame("CheckButton", nil, scrollChild, "UICheckButtonTemplate")
-                optionCheckboxes[i] = cb
-            end
-            cb:ClearAllPoints()
-            cb:SetPoint("TOPLEFT", 36, yOffset)
-            cb.text:SetText(data.name)
-            cb:Show()
-            
-            local dataKey = data.key or ((data.type or 'item') .. ":" .. data.id)
-            local isChecked = MyCurrenciesDB.visibility[dataKey]
-            if isChecked == nil then isChecked = MyCurrenciesDB.visibility[data.id] end
-            if isChecked == nil then isChecked = true end
-            cb:SetChecked(isChecked)
-            
-            cb:SetScript("OnClick", function(self)
-                local state = self:GetChecked()
-                MyCurrenciesDB.visibility[dataKey] = state
-                MyCurrenciesDB.visibility[data.id] = state
-                UpdateDisplay()
-            end)
-            
-            if data.custom then
-                local delBtn = removeButtons[i]
-                if not delBtn then
-                    delBtn = CreateFrame("Button", nil, scrollChild, "UIPanelCloseButton")
-                    delBtn:SetSize(24, 24)
-                    removeButtons[i] = delBtn
-                end
-                delBtn:ClearAllPoints()
-                delBtn:SetPoint("LEFT", cb.text, "RIGHT", 5, 0)
-                delBtn:Show()
-                
-                delBtn:SetScript("OnClick", function()
-                    for idx, customItem in ipairs(MyCurrenciesDB.customItems) do
-                        if customItem.id == data.id and (customItem.type or 'item') == (data.type or 'item') then
-                            table.remove(MyCurrenciesDB.customItems, idx)
-                            break
-                        end
-                    end
-                    LoadGameCurrencies()
-                    UpdateLocalizedNames()
-                    UpdateOptionsList(MC_SearchBox and MC_SearchBox:GetText() or "")
-                    UpdateDisplay()
-                    collectgarbage("collect")
-                    print("|cFFFF6B6B" .. (L:S("REMOVED") or "Removed:") .. " " .. data.name .. "|r")
-                end)
-            end
-            
-            yOffset = yOffset - 25
-        end
-    end
-    scrollChild:SetHeight(math.abs(yOffset) + 30)
-end
-
 local function GetCategoryList()
     local uniqueCategories = {}
     local categoriesList = {}
@@ -1081,550 +943,69 @@ local function GetCategoryList()
     return categoriesList
 end
 
-function CreateOptionsPanel()
-    if optionsPanel then return end
-    local panel = CreateFrame("Frame", "MyCurrenciesOptions", UIParent)
-    optionsPanel = panel
-    panel.name = "My Currencies"
-    
-    local scrollFrame = CreateFrame("ScrollFrame", "MC_ScrollFrame", panel, "UIPanelScrollFrameTemplate")
-    scrollFrame:SetPoint("TOPLEFT", 10, -10)
-    scrollFrame:SetPoint("BOTTOMRIGHT", -30, 10)
-    
-    scrollChild = CreateFrame("Frame", nil, scrollFrame)
-    scrollFrame:SetScrollChild(scrollChild)
-    scrollChild:SetSize(580, 2000)
+function ns.GetTrackedData()
+    return trackedData
+end
 
-    local title = scrollChild:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
-    title:SetPoint("TOPLEFT", 16, -10)
-    title:SetText(L:S("ADDON_TITLE"))
+ns.LoadGameCurrencies = LoadGameCurrencies
+ns.UpdateLocalizedNames = UpdateLocalizedNames
+ns.UpdateDisplay = UpdateDisplay
+ns.RequestUpdateDisplay = RequestUpdateDisplay
+ns.GetCategoryList = GetCategoryList
 
-    -- Language dropdown
-    local languageLabel = scrollChild:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-    languageLabel:SetPoint("TOPLEFT", 16, -42)
-    languageLabel:SetText(L:S("LANGUAGE") .. ":")
-    
-    local langDropdown = CreateFrame("Frame", "MC_LanguageDropdown", scrollChild, "UIDropDownMenuTemplate")
-    langDropdown:SetPoint("TOPLEFT", 10, -58)
-    
-    local langOptions = L:GetAvailableLanguages()
-    local function InitializeLanguageDropdown(frame, level)
-        for _, langOption in ipairs(langOptions) do
-            local info = UIDropDownMenu_CreateInfo()
-            info.text = langOption.name
-            info.value = langOption.code
-            info.func = function(self)
-                MyCurrenciesDB.language = self.value
-                UIDropDownMenu_SetSelectedValue(langDropdown, self.value)
-                print("|cFFFFD100My Currencies:|r |cFF00FF00" .. (L:S("RELOAD_REQUIRED") or "Please type /reload to apply language changes.") .. "|r")
-            end
-            UIDropDownMenu_AddButton(info, level)
-        end
-    end
-    
-    UIDropDownMenu_Initialize(langDropdown, InitializeLanguageDropdown)
-    UIDropDownMenu_SetSelectedValue(langDropdown, MyCurrenciesDB.language or L:GetDefaultLanguageCode())
+function ns.ResetPosition()
+    if MyCurrenciesDB then MyCurrenciesDB.position = nil end
+    f:ClearAllPoints()
+    f:SetPoint("CENTER")
+    print("|cFFFFD100My Currencies:|r " .. (L:S("CMD_RESET") or "Position reset."))
+end
 
-    local sliderIcon = CreateFrame("Slider", "MC_IconSizeSlider", scrollChild, "OptionsSliderTemplate")
-    sliderIcon:SetPoint("TOPLEFT", 16, -110)
-    sliderIcon:SetMinMaxValues(16, 64)
-    sliderIcon:SetValueStep(2)
-    sliderIcon:SetObeyStepOnDrag(true)
-    sliderIcon:SetValue(MyCurrenciesDB.iconSize)
-    _G[sliderIcon:GetName() .. "Low"]:SetText("16")
-    _G[sliderIcon:GetName() .. "High"]:SetText("64")
-    _G[sliderIcon:GetName() .. "Text"]:SetText(L:S("ICON_SIZE"))
-    
-    local inputIcon = CreateFrame("EditBox", "MC_IconSizeInput", scrollChild, "InputBoxTemplate")
-    inputIcon:SetPoint("LEFT", sliderIcon, "RIGHT", 15, 0)
-    inputIcon:SetSize(40, 20)
-    inputIcon:SetAutoFocus(false)
-    inputIcon:SetNumeric(true)
-    inputIcon:SetText(math.floor(MyCurrenciesDB.iconSize))
-    inputIcon:SetScript("OnEnterPressed", function(self)
-        local val = tonumber(self:GetText()) or 32
-        if val < 16 then val = 16 elseif val > 64 then val = 64 end
-        self:SetText(math.floor(val))
-        sliderIcon:SetValue(val)
-        self:ClearFocus()
-    end)
-    inputIcon:SetScript("OnEscapePressed", function(self)
-        self:SetText(math.floor(sliderIcon:GetValue()))
-        self:ClearFocus()
-    end)
-    
-    sliderIcon:SetScript("OnValueChanged", function(self, value) 
-        MyCurrenciesDB.iconSize = value 
-        inputIcon:SetText(math.floor(value))
-        UpdateDisplay() 
-    end)
-
-    local sliderText = CreateFrame("Slider", "MC_TextSizeSlider", scrollChild, "OptionsSliderTemplate")
-    sliderText:SetPoint("TOPLEFT", 250, -110)
-    sliderText:SetMinMaxValues(8, 24)
-    sliderText:SetValueStep(1)
-    sliderText:SetObeyStepOnDrag(true)
-    sliderText:SetValue(MyCurrenciesDB.textSize)
-    _G[sliderText:GetName() .. "Low"]:SetText("8")
-    _G[sliderText:GetName() .. "High"]:SetText("24")
-    _G[sliderText:GetName() .. "Text"]:SetText(L:S("TEXT_SIZE"))
-    
-    local inputText = CreateFrame("EditBox", "MC_TextSizeInput", scrollChild, "InputBoxTemplate")
-    inputText:SetPoint("LEFT", sliderText, "RIGHT", 15, 0)
-    inputText:SetSize(40, 20)
-    inputText:SetAutoFocus(false)
-    inputText:SetNumeric(true)
-    inputText:SetText(math.floor(MyCurrenciesDB.textSize))
-    inputText:SetScript("OnEnterPressed", function(self)
-        local val = tonumber(self:GetText()) or 12
-        if val < 8 then val = 8 elseif val > 24 then val = 24 end
-        self:SetText(math.floor(val))
-        sliderText:SetValue(val)
-        self:ClearFocus()
-    end)
-    inputText:SetScript("OnEscapePressed", function(self)
-        self:SetText(math.floor(sliderText:GetValue()))
-        self:ClearFocus()
-    end)
-    
-    sliderText:SetScript("OnValueChanged", function(self, value) 
-        MyCurrenciesDB.textSize = value 
-        inputText:SetText(math.floor(value))
-        UpdateDisplay() 
-    end)
-
-    local cbRest = CreateFrame("CheckButton", nil, scrollChild, "UICheckButtonTemplate")
-    cbRest:SetPoint("TOPLEFT", 16, -150)
-    cbRest.text:SetText(L:S("SHOW_ONLY_RESTING"))
-    cbRest:SetChecked(MyCurrenciesDB.showOnlyResting)
-    cbRest:SetScript("OnClick", function(self) MyCurrenciesDB.showOnlyResting = self:GetChecked() UpdateDisplay() end)
-
-    local cbCurrentExp = CreateFrame("CheckButton", nil, scrollChild, "UICheckButtonTemplate")
-    cbCurrentExp:SetPoint("TOPLEFT", 16, -175)
-    cbCurrentExp.text:SetText(L:S("SHOW_ONLY_EXPANSION"))
-    cbCurrentExp:SetChecked(MyCurrenciesDB.showOnlyCurrentExpansion or MyCurrenciesDB.autoFilterRegion)
-    cbCurrentExp:SetScript("OnClick", function(self)
-        local state = self:GetChecked()
-        MyCurrenciesDB.showOnlyCurrentExpansion = state
-        MyCurrenciesDB.autoFilterRegion = state
-        UpdateDisplay()
-    end)
-
-    local cbMapExp = CreateFrame("CheckButton", nil, scrollChild, "UICheckButtonTemplate")
-    cbMapExp:SetPoint("TOPLEFT", 16, -200)
-    cbMapExp.text:SetText(L:S("SHOW_ONLY_MAP_EXPANSION") or "Mostrar apenas moedas da expansão do mapa atual")
-    cbMapExp:SetChecked(MyCurrenciesDB.showOnlyMapExpansion)
-    cbMapExp:SetScript("OnClick", function(self)
-        MyCurrenciesDB.showOnlyMapExpansion = self:GetChecked()
-        UpdateDisplay()
-    end)
-
-    local cbCombat = CreateFrame("CheckButton", nil, scrollChild, "UICheckButtonTemplate")
-    cbCombat:SetPoint("TOPLEFT", 16, -225)
-    cbCombat.text:SetText(L:S("HIDE_IN_COMBAT") or "Ocultar durante o combate")
-    cbCombat:SetChecked(MyCurrenciesDB.hideInCombat)
-    cbCombat:SetScript("OnClick", function(self) MyCurrenciesDB.hideInCombat = self:GetChecked() UpdateDisplay() end)
-
-    -- ========== SEÇÃO DEBUG / DESENVOLVEDOR ==========
-    local debugLabel = scrollChild:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
-    debugLabel:SetPoint("TOPLEFT", 16, -265)
-    debugLabel:SetText(L:S("DEBUG_TITLE") or "Developer / Debug")
-
-    local cbDebugMode = CreateFrame("CheckButton", nil, scrollChild, "UICheckButtonTemplate")
-    cbDebugMode:SetPoint("TOPLEFT", 16, -290)
-    cbDebugMode.text:SetText(L:S("DEBUG_MODE") or "Debug Mode (show map ID & expansion)")
-    cbDebugMode:SetChecked(MyCurrenciesDB.debugMode)
-    cbDebugMode:SetScript("OnClick", function(self)
-        MyCurrenciesDB.debugMode = self:GetChecked()
-        UpdateDisplay()
-    end)
-
-    local cbDebugLog = CreateFrame("CheckButton", nil, scrollChild, "UICheckButtonTemplate")
-    cbDebugLog:SetPoint("TOPLEFT", 16, -315)
-    cbDebugLog.text:SetText(L:S("DEBUG_LOG_UNMAPPED") or "Log unmapped maps to chat")
-    cbDebugLog:SetChecked(MyCurrenciesDB.debugLogUnmapped)
-    cbDebugLog:SetScript("OnClick", function(self)
-        MyCurrenciesDB.debugLogUnmapped = self:GetChecked()
-        if not MyCurrenciesDB._loggedMaps then MyCurrenciesDB._loggedMaps = {} end
-    end)
-
-    -- Botão para mostrar mapa atual no chat
-    local btnShowMap = CreateFrame("Button", nil, scrollChild, "GameMenuButtonTemplate")
-    btnShowMap:SetPoint("TOPLEFT", 16, -345)
-    btnShowMap:SetSize(200, 22)
-    btnShowMap:SetText(L:S("DEBUG_SHOW_MAP") or "Show Current Map Info")
-    btnShowMap:SetScript("OnClick", function()
-        local mapID = C_Map.GetBestMapForUnit("player")
-        if not mapID then
-            print("|cFFFFD100[My Currencies - DEBUG]|r ID de mapa nulo ou indisponível.")
-            return
-        end
-        local info = C_Map.GetMapInfo(mapID)
-        local name = info and info.name or "Unknown"
-        local parentID = info and info.parentMapID or "N/A"
-        local parentInfo = info and info.parentMapID and C_Map.GetMapInfo(info.parentMapID)
-        local parentName = parentInfo and parentInfo.name or "N/A"
-        local exp = ns.GetExpansionByMapID(mapID)
-        local expText = exp or "|cFFFF6B6BNOT MAPPED|r"
-
-        print("|cFFFFD100==== Current Map Info ====|r")
-        print("Map ID: |cFF00CCFF" .. mapID .. "|r")
-        print("Name: |cFFCCCCCC" .. name .. "|r")
-        print("Parent ID: " .. tostring(parentID) .. " | Parent Name: " .. parentName)
-        print("Expansion: " .. expText)
-        print("|cFFFFD100============================|r")
-        if not exp then
-            print("|cFFFF6B6BSuggestion:|r Add this to MapData.lua:")
-            print("|cFF00FF00[" .. mapID .. "] = \"<EXPANSAO>\", -- " .. name .. "|r")
-        end
-    end)
-
-    -- Botão para mostrar hierarquia completa
-    local btnShowHierarchy = CreateFrame("Button", nil, scrollChild, "GameMenuButtonTemplate")
-    btnShowHierarchy:SetPoint("TOPLEFT", 230, -345)
-    btnShowHierarchy:SetSize(200, 22)
-    btnShowHierarchy:SetText(L:S("DEBUG_SHOW_HIERARCHY") or "Show Map Hierarchy")
-    btnShowHierarchy:SetScript("OnClick", function()
-        local mapID = C_Map.GetBestMapForUnit("player")
-        if not mapID then
-            print("|cFFFFD100[My Currencies - DEBUG]|r ID de mapa nulo ou indisponível.")
-            return
-        end
-        local hierarchy = GetMapHierarchyString(mapID)
-        print("|cFFFFD100==== Map Hierarchy ====|r")
-        for line in string.gmatch(hierarchy, "[^\n]+") do
-            print(line)
-        end
-        print("|cFFFFD100========================|r")
-    end)
-
-    -- Linha separadora
-    local separator = scrollChild:CreateTexture(nil, "ARTWORK")
-    separator:SetColorTexture(1, 1, 1, 0.3)
-    separator:SetPoint("TOPLEFT", 16, -380)
-    separator:SetPoint("TOPRIGHT", -30, -380)
-    separator:SetHeight(1)
-
-    -- ========== SEÇÃO ADICIONAR MOEDA/ITEM CUSTOMIZADO ==========
-    local customLabel = scrollChild:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
-    customLabel:SetPoint("TOPLEFT", 16, -395)
-    customLabel:SetText(L:S("ADD_CUSTOM_TITLE") or "Add Custom Currency/Item")
-
-    -- ID Input
-    local idLabel = scrollChild:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-    idLabel:SetPoint("TOPLEFT", 16, -425)
-    idLabel:SetText((L:S("ID") or "ID") .. ":")
-    
-    local idInput = CreateFrame("EditBox", nil, scrollChild, "InputBoxTemplate")
-    idInput:SetPoint("TOPLEFT", 40, -423)
-    idInput:SetSize(75, 24)
-    idInput:SetAutoFocus(false)
-    idInput:SetMaxLetters(50)
-    idInput:SetText("")
-
-    -- Category Dropdown
-    local catLabel = scrollChild:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-    catLabel:SetPoint("TOPLEFT", 130, -425)
-    catLabel:SetText((L:S("CATEGORY") or "Category") .. ":")
-    
-    local catDropdown = CreateFrame("Frame", "MC_CategoryDropdown", scrollChild, "UIDropDownMenuTemplate")
-    catDropdown:SetPoint("TOPLEFT", 185, -420)
-    UIDropDownMenu_SetWidth(catDropdown, 130)
-    
-    local function InitializeCategoryDropdown(frame, level)
-        local categoriesList = GetCategoryList()
-        for _, catName in ipairs(categoriesList) do
-            local info = UIDropDownMenu_CreateInfo()
-            info.text = catName
-            info.value = catName
-            info.func = function(self)
-                UIDropDownMenu_SetSelectedValue(catDropdown, self.value)
-                UIDropDownMenu_SetText(catDropdown, self.value)
-            end
-            info.checked = (UIDropDownMenu_GetSelectedValue(catDropdown) == catName)
-            UIDropDownMenu_AddButton(info, level)
-        end
-    end
-    
-    UIDropDownMenu_Initialize(catDropdown, InitializeCategoryDropdown)
-    local initialCats = GetCategoryList()
-    if #initialCats > 0 then
-        UIDropDownMenu_SetSelectedValue(catDropdown, initialCats[1])
-        UIDropDownMenu_SetText(catDropdown, initialCats[1])
+function ns.ToggleHUD()
+    if f:IsShown() then
+        f:Hide()
     else
-        UIDropDownMenu_SetText(catDropdown, L:S("CATEGORY") or "Category")
-    end
-
-    -- Type Dropdown
-    local typeLabel = scrollChild:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-    typeLabel:SetPoint("TOPLEFT", 360, -425)
-    typeLabel:SetText((L:S("TYPE") or "Type") .. ":")
-    
-    local typeDropdown = CreateFrame("Frame", "MC_TypeDropdown", scrollChild, "UIDropDownMenuTemplate")
-    typeDropdown:SetPoint("TOPLEFT", 400, -420)
-    UIDropDownMenu_SetWidth(typeDropdown, 85)
-    
-    local function InitializeTypeDropdown(frame, level)
-        local info = UIDropDownMenu_CreateInfo()
-        info.text = L:S("TYPE_ITEM") or "Item"
-        info.value = "item"
-        info.func = function(self)
-            UIDropDownMenu_SetSelectedValue(typeDropdown, self.value)
-            UIDropDownMenu_SetText(typeDropdown, info.text)
-        end
-        info.checked = (UIDropDownMenu_GetSelectedValue(typeDropdown) == "item")
-        UIDropDownMenu_AddButton(info, level)
-        
-        info = UIDropDownMenu_CreateInfo()
-        info.text = L:S("TYPE_CURRENCY") or "Currency"
-        info.value = "currency"
-        info.func = function(self)
-            UIDropDownMenu_SetSelectedValue(typeDropdown, self.value)
-            UIDropDownMenu_SetText(typeDropdown, info.text)
-        end
-        info.checked = (UIDropDownMenu_GetSelectedValue(typeDropdown) == "currency")
-        UIDropDownMenu_AddButton(info, level)
-    end
-    
-    UIDropDownMenu_Initialize(typeDropdown, InitializeTypeDropdown)
-    UIDropDownMenu_SetSelectedValue(typeDropdown, "item")
-    UIDropDownMenu_SetText(typeDropdown, L:S("TYPE_ITEM") or "Item")
-
-    -- ==========================================================
-    -- AUTOCOMPLETAR / BUSCAR ITENS DA MOCHILA
-    -- ==========================================================
-    local suggestFrame = CreateFrame("Frame", "MC_ItemSuggestFrame", scrollChild, "BackdropTemplate")
-    suggestFrame:SetPoint("TOPLEFT", idInput, "BOTTOMLEFT", 0, 0)
-    suggestFrame:SetSize(220, 100)
-    suggestFrame:SetBackdrop({
-        bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-        tile = true, tileSize = 16, edgeSize = 16,
-        insets = { left = 4, right = 4, top = 4, bottom = 4 }
-    })
-    suggestFrame:SetBackdropColor(0, 0, 0, 0.9)
-    suggestFrame:SetFrameLevel(scrollChild:GetFrameLevel() + 50)
-    suggestFrame:Hide()
-
-    local suggestButtons = {}
-    for i = 1, 5 do
-        local btn = CreateFrame("Button", nil, suggestFrame)
-        btn:SetSize(210, 20)
-        if i == 1 then
-            btn:SetPoint("TOPLEFT", 5, -5)
-        else
-            btn:SetPoint("TOPLEFT", suggestButtons[i-1], "BOTTOMLEFT", 0, 0)
-        end
-        btn.text = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        btn.text:SetPoint("LEFT", 20, 0)
-        btn.text:SetPoint("RIGHT", -5, 0)
-        btn.text:SetJustifyH("LEFT")
-        
-        btn.icon = btn:CreateTexture(nil, "ARTWORK")
-        btn.icon:SetSize(16, 16)
-        btn.icon:SetPoint("LEFT", 2, 0)
-        
-        btn:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
-        
-        btn:SetScript("OnClick", function(self)
-            if self.itemID then
-                idInput:SetText(tostring(self.itemID))
-                suggestFrame:Hide()
-                idInput:ClearFocus()
-                UIDropDownMenu_SetSelectedValue(typeDropdown, "item")
-                UIDropDownMenu_SetText(typeDropdown, L:S("TYPE_ITEM") or "Item")
-                
-                local itemInfo = { C_Item.GetItemInfo(self.itemID) }
-                local expacID = itemInfo[15]
-                if expacID then
-                    local expacNames = {
-                        [0] = "Classic",
-                        [1] = "Burning Crusade",
-                        [2] = "Wrath of the Lich King",
-                        [3] = "Cataclysm",
-                        [4] = "Mists of Pandaria",
-                        [5] = "Warlords of Draenor",
-                        [6] = "Legion",
-                        [7] = "Battle for Azeroth",
-                        [8] = "Shadowlands",
-                        [9] = "Dragonflight",
-                        [10] = "The War Within",
-                        [11] = "Midnight"
-                    }
-                    local targetCat = expacNames[expacID] and (expacNames[expacID] .. " - " .. (L:S("ITEMS") or "Items")) or (L:S("ITEMS") or "Items")
-                    UIDropDownMenu_SetSelectedValue(catDropdown, targetCat)
-                    UIDropDownMenu_SetText(catDropdown, targetCat)
-                end
-            end
-        end)
-        suggestButtons[i] = btn
-    end
-
-    local function UpdateSuggestions(text)
-        if not text or text == "" or tonumber(text) then
-            suggestFrame:Hide()
-            return
-        end
-        
-        text = string.lower(text)
-        local results = {}
-        local maxBag = (NUM_BAG_SLOTS and (NUM_BAG_SLOTS + (NUM_REAGENTBAG_SLOTS or 1))) or 5
-        for bag = 0, maxBag do
-            for slot = 1, C_Container.GetContainerNumSlots(bag) do
-                local itemInfo = C_Container.GetContainerItemInfo(bag, slot)
-                if itemInfo and itemInfo.itemID then
-                    local itemName = itemInfo.itemName
-                    if itemName and string.find(string.lower(itemName), text, 1, true) then
-                        local alreadyAdded = false
-                        for _, res in ipairs(results) do
-                            if res.id == itemInfo.itemID then
-                                alreadyAdded = true
-                                break
-                            end
-                        end
-                        if not alreadyAdded then
-                            table.insert(results, {
-                                id = itemInfo.itemID,
-                                name = itemName,
-                                icon = itemInfo.iconFileID
-                            })
-                            if #results >= 5 then break end
-                        end
-                    end
-                end
-            end
-            if #results >= 5 then break end
-        end
-        
-        if #results > 0 then
-            suggestFrame:Show()
-            local height = 10
-            for i = 1, 5 do
-                if results[i] then
-                    suggestButtons[i]:Show()
-                    suggestButtons[i].text:SetText(results[i].name)
-                    suggestButtons[i].icon:SetTexture(results[i].icon)
-                    suggestButtons[i].itemID = results[i].id
-                    height = height + 20
-                else
-                    suggestButtons[i]:Hide()
-                end
-            end
-            suggestFrame:SetHeight(height)
-        else
-            suggestFrame:Hide()
-        end
-    end
-
-    idInput:SetScript("OnTextChanged", function(self, userInput)
-        if userInput then UpdateSuggestions(self:GetText()) end
-    end)
-
-    idInput:SetScript("OnEditFocusLost", function(self)
-        C_Timer.After(0.2, function() if suggestFrame then suggestFrame:Hide() end end)
-    end)
-
-    -- Add Button
-    local addButton = CreateFrame("Button", nil, scrollChild, "GameMenuButtonTemplate")
-    addButton:SetPoint("TOPLEFT", 510, -423)
-    addButton:SetSize(70, 26)
-    addButton:SetText(L:S("BTN_ADD") or "Add")
-    addButton:SetScript("OnClick", function()
-        local id = tonumber(idInput:GetText())
-        local cat = UIDropDownMenu_GetSelectedValue(catDropdown)
-        local itemType = UIDropDownMenu_GetSelectedValue(typeDropdown) or "item"
-        
-        if not id or id <= 0 then
-            print("|cFFFF0000" .. (L:S("ERROR_INVALID_ID") or "Error: Invalid ID") .. "|r")
-            return
-        end
-        
-        if not cat or cat == "" then
-            print("|cFFFF0000" .. (L:S("ERROR_CATEGORY_REQUIRED") or "Error: Category required") .. "|r")
-            return
-        end
-        
-        for _, item in ipairs(MyCurrenciesDB.customItems) do
-            if item.id == id and (item.type or 'item') == itemType then
-                print("|cFFFF0000" .. (L:S("ERROR_ID_EXISTS") or "Error: This ID already exists") .. "|r")
-                return
-            end
-        end
-        
-        local name = "Loading..."
-        if itemType == "currency" then
-            local info = C_CurrencyInfo.GetBasicCurrencyInfo(id)
-            if info and info.name then name = info.name end
-        elseif itemType == "item" then
-            name = C_Item.GetItemInfo(id) or ("Item " .. id)
-        end
-        
-        table.insert(MyCurrenciesDB.customItems, {
-            id = id,
-            cat = cat,
-            type = itemType,
-            name = name
-        })
-        
-        LoadGameCurrencies()
-        UpdateLocalizedNames()
-        UpdateOptionsList()
         UpdateDisplay()
-        collectgarbage("collect")
-        print("|cFF00FF00" .. (L:S("ADDED") or "Added:") .. " " .. name .. "|r")
-        
-        idInput:SetText("")
-    end)
-
-    -- Linha separadora 2
-    local separator2 = scrollChild:CreateTexture(nil, "ARTWORK")
-    separator2:SetColorTexture(1, 1, 1, 0.3)
-    separator2:SetPoint("TOPLEFT", 16, -465)
-    separator2:SetPoint("TOPRIGHT", -30, -465)
-    separator2:SetHeight(1)
-
-    -- Search Box
-    local searchBox = CreateFrame("EditBox", "MC_SearchBox", scrollChild, "SearchBoxTemplate")
-    searchBox:SetPoint("TOPLEFT", 16, -485)
-    searchBox:SetSize(200, 20)
-    searchBox:SetAutoFocus(false)
-    if searchBox.Instructions then
-        searchBox.Instructions:SetText(L:S("SEARCH") or "Search...")
     end
-    searchBox:SetScript("OnTextChanged", function(self)
-        if SearchBoxTemplate_OnTextChanged then
-            SearchBoxTemplate_OnTextChanged(self)
-        end
-        UpdateOptionsList(self:GetText())
-    end)
+end
 
-    local cbAll = CreateFrame("CheckButton", nil, scrollChild, "UICheckButtonTemplate")
-    cbAll:SetPoint("TOPLEFT", 230, -482)
-    cbAll.text:SetText("|cFF00FF00" .. L:S("SELECT_ALL") .. "|r")
-    cbAll:SetChecked(true)
-    cbAll:SetScript("OnClick", function(self)
-        local state = self:GetChecked()
-        for i, data in ipairs(trackedData) do
-            local dataKey = data.key or ((data.type or 'item') .. ":" .. data.id)
-            MyCurrenciesDB.visibility[dataKey] = state
-            MyCurrenciesDB.visibility[data.id] = state
-            if optionCheckboxes[i] then optionCheckboxes[i]:SetChecked(state) end
-        end
-        for _, cb in ipairs(catCheckboxes) do
-            cb:SetChecked(state)
-        end
-        UpdateDisplay()
-    end)
-
-    UpdateOptionsList()
-
-    if Settings and Settings.RegisterCanvasLayoutCategory then
-        local category = Settings.RegisterCanvasLayoutCategory(panel, "My Currencies")
-        panel.category = category
-        Settings.RegisterAddOnCategory(category)
-    else
-        InterfaceOptions_AddCategory(panel)
+function ns.PrintMapInfo()
+    local mapID = C_Map.GetBestMapForUnit("player")
+    if not mapID then
+        print("|cFFFFD100[My Currencies - DEBUG]|r ID de mapa nulo ou indisponível.")
+        return
     end
+    local info = C_Map.GetMapInfo(mapID)
+    local name = info and info.name or "Unknown"
+    local parentID = info and info.parentMapID or "N/A"
+    local parentInfo = info and info.parentMapID and C_Map.GetMapInfo(info.parentMapID)
+    local parentName = parentInfo and parentInfo.name or "N/A"
+    local exp = ns.GetExpansionByMapID(mapID)
+    local expText = exp or "|cFFFF6B6BNOT MAPPED|r"
+
+    print("|cFFFFD100==== Current Map Info ====|r")
+    print("Map ID: |cFF00CCFF" .. mapID .. "|r")
+    print("Name: |cFFCCCCCC" .. name .. "|r")
+    print("Parent ID: " .. tostring(parentID) .. " | Parent Name: " .. parentName)
+    print("Expansion: " .. expText)
+    print("|cFFFFD100============================|r")
+    if not exp then
+        print("|cFFFF6B6BSuggestion:|r Add this to MapData.lua:")
+        print("|cFF00FF00[" .. mapID .. "] = \"<EXPANSAO>\", -- " .. name .. "|r")
+    end
+end
+
+function ns.PrintMapHierarchy()
+    local mapID = C_Map.GetBestMapForUnit("player")
+    if not mapID then
+        print("|cFFFFD100[My Currencies - DEBUG]|r ID de mapa nulo ou indisponível.")
+        return
+    end
+    local hierarchy = GetMapHierarchyString(mapID)
+    print("|cFFFFD100==== Map Hierarchy ====|r")
+    for line in string.gmatch(hierarchy, "[^\n]+") do
+        print(line)
+    end
+    print("|cFFFFD100========================|r")
 end
 
 -- ============================================================================
@@ -1651,6 +1032,10 @@ f:SetScript("OnEvent", function(self, event, arg1)
         for k, v in pairs(defaults) do
             if MyCurrenciesDB[k] == nil then MyCurrenciesDB[k] = v end
         end
+        if MyCurrenciesDB.showOnlyMapExpansion then
+            MyCurrenciesDB.showOnlyCurrentExpansion = false
+            MyCurrenciesDB.autoFilterRegion = false
+        end
         if MyCurrenciesDB.position then
             f:ClearAllPoints()
             f:SetPoint(
@@ -1667,7 +1052,9 @@ f:SetScript("OnEvent", function(self, event, arg1)
             C_Timer.After(1, function()
                 LoadGameCurrencies()
                 UpdateLocalizedNames()
-                CreateOptionsPanel()
+                if ns.RegisterSettingsLauncher then
+                    ns.RegisterSettingsLauncher()
+                end
                 UpdateDisplay()
                 CheckDebugOnZoneChange()
                 collectgarbage("collect")
@@ -1702,17 +1089,18 @@ end)
 SLASH_MYCURRENCIES1 = "/mycur"
 SLASH_MYCURRENCIES2 = "/mc"
 SLASH_MYCURRENCIES3 = "/myc"
+SLASH_MYCURRENCIES4 = "/mycurrencies"
 SlashCmdList["MYCURRENCIES"] = function(msg)
     msg = msg and strtrim(string.lower(msg)) or ""
     
     if msg == "reset" then
-        if MyCurrenciesDB then MyCurrenciesDB.position = nil end
-        f:ClearAllPoints()
-        f:SetPoint("CENTER")
-        print("|cFFFFD100My Currencies:|r " .. (L:S("CMD_RESET") or "Position reset."))
+        ns.ResetPosition()
         return
     elseif msg == "toggle" then
-        if f:IsShown() then f:Hide() else UpdateDisplay() end
+        ns.ToggleHUD()
+        return
+    elseif msg == "version" or msg == "ver" then
+        print("|cFFFFD100My Currencies:|r v" .. ADDON_VERSION)
         return
     end
 

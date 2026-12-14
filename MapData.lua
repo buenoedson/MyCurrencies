@@ -190,27 +190,20 @@ function ns.GetExpansionByMapID(mapID)
 end
 
 -- ============================================================================
--- LISTA DE TODAS AS EXPANSOES DISPONIVEIS
+-- MAPA DE CHAVES DE LOCALIZACAO POR EXPANSAO
 -- ============================================================================
-ns.expansionsList = {
-    { key = "MIDNIGHT",               displayName = "Midnight" },
-    { key = "THE_WAR_WITHIN",         displayName = "The War Within" },
-    { key = "DRAGONFLIGHT",           displayName = "Dragonflight" },
-    { key = "SHADOWLANDS",            displayName = "Shadowlands" },
-    { key = "BATTLE_FOR_AZEROTH",     displayName = "Battle for Azeroth" },
-    { key = "LEGION",                 displayName = "Legion" },
-    { key = "WARLORDS_OF_DRAENOR",    displayName = "Warlords of Draenor" },
-    { key = "MISTS_OF_PANDARIA",      displayName = "Mists of Pandaria" },
-    { key = "CATACLYSM",              displayName = "Cataclysm" },
-    { key = "WRATH_OF_LICH_KING",     displayName = "Wrath of the Lich King" },
-    { key = "BURNING_CRUSADE",        displayName = "Burning Crusade" },
-    { key = "CLASSIC",                displayName = "Classic" },
+ns.expansionToKey = {
+    ["Midnight"]               = "MIDNIGHT",
+    ["The War Within"]         = "THE_WAR_WITHIN",
+    ["Dragonflight"]           = "DRAGONFLIGHT",
+    ["Shadowlands"]            = "SHADOWLANDS",
+    ["Battle for Azeroth"]     = "BATTLE_FOR_AZEROTH",
+    ["Legion"]                 = "LEGION",
+    ["Warlords of Draenor"]    = "WARLORDS_OF_DRAENOR",
+    ["Mists of Pandaria"]      = "MISTS_OF_PANDARIA",
+    ["Cataclysm"]              = "CATACLYSM",
+    ["Wrath of the Lich King"] = "WRATH_OF_LICH_KING",
+    ["Burning Crusade"]        = "BURNING_CRUSADE",
+    ["Classic"]                = "CLASSIC",
 }
-
--- Mapa reverso: displayName -> localization key
-ns.expansionToKey = {}
-for _, exp in ipairs(ns.expansionsList) do
-    ns.expansionToKey[exp.displayName] = exp.key
-end
-ns.expansionToKey["Wrath of the Lich King"] = "WRATH_OF_LICH_KING"
 
